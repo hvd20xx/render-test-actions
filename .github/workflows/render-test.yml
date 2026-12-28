@@ -1,0 +1,60 @@
+name: render-test
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Specs
+        run: |
+          echo "nproc=$(nproc)"
+          free -h
+          df -h /
+          uname -a
+          echo "NPROC=$(nproc)" >> "$GITHUB_ENV"
+      - name: Install ffmpeg (timed)
+        run: |
+          START=$(date +%s)
+          if command -v ffmpeg >/dev/null && [ -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ]; then
+            echo "ffmpeg+font already present"
+          else
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          fi
+          END=$(date +%s)
+          echo "INSTALL_SECONDS=$((END-START))" >> "$GITHUB_ENV"
+          ffmpeg -version | head -1
+      - name: Render 10s 1080x1920 (timed)
+        run: |
+          START=$(date +%s)
+          ffmpeg -y -f lavfi -i testsrc2=size=1080x1920:rate=30:duration=10 \
+            -f lavfi -i sine=frequency=440:duration=10 \
+            -vf "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:text='%{pts\:hms}':fontsize=72:fontcolor=white:box=1:boxcolor=black@0.5:x=(w-text_w)/2:y=100" \
+            -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p -c:a aac -shortest render-test.mp4
+          END=$(date +%s)
+          echo "RENDER_SECONDS=$((END-START))" >> "$GITHUB_ENV"
+          ls -lh render-test.mp4
+      - name: Summary
+        run: |
+          {
+            echo "## Render test"
+            echo "- nproc: $NPROC"
+            echo "- install_seconds: $INSTALL_SECONDS"
+            echo "- render_seconds: $RENDER_SECONDS"
+            echo "- file_bytes: $(stat -c%s render-test.mp4)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: render-test-mp4
+          path: render-test.mp4
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="render-test-${{ github.run_number }}"
+          NOTES="nproc=$NPROC install_seconds=$INSTALL_SECONDS render_seconds=$RENDER_SECONDS file_bytes=$(stat -c%s render-test.mp4) video=10s 1080x1920 30fps libx264 preset medium crf20"
+          gh release create "$TAG" render-test.mp4 --repo "${{ github.repository }}" --title "Render test ${{ github.run_number }}" --notes "$NOTES" --target "${{ github.sha }}"
